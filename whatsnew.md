@@ -29,6 +29,7 @@ xEdit is crucial to our shared modding community and your contribution - no matt
 * Starfield: Reflection data keeps to the rules of the Creation Kit. Numbers stay in its ranges, lists offer only what may stand in them, new records start with its default values, and Check for Errors reports what its record windows report, such as an effect sequence without a duration or two events that overlap (contributed by robertgk2017)
 * Starfield: setting, changing or clearing the Reflection Parent of an atmosphere, image space, sun preset or weather settings record switches it between REFL and RDIF and keeps its values, as the Creation Kit does. RDIF holds only the fields that differ from the parent (contributed by robertgk2017)
 * The View tab shows the structure or list of a union in the row of the union, not in an extra row below it (contributed by robertgk2017)
+* A value that can be of several kinds keeps its exact bits when it is copied between plugins, and a FormID in it follows the masters where one such value holds another, as the weapon of a GetVATSValue condition does. The copy of that weapon named no record or the wrong one.
 * The View tab lines up structures with different fields by the names of the fields. They went by position, so a value could stand in the row of another field (contributed by robertgk2017)
 
 ## Bugfixes

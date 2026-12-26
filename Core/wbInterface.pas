@@ -26353,15 +26353,22 @@ end;
 
 function TwbResolvableDef.Assign(const aTarget: IwbElement; aIndex: Integer; const aSource: IwbElement; aOnlySK: Boolean): IwbElement;
 
-  function FormIDDefOf(const aElement: IwbElement): IwbValueDef;
+  function StoredDefOf(const aElement: IwbElement): IwbValueDef;
   var
     lDataContainer : IwbDataContainer;
     lResolvable    : IwbResolvableDef;
-    lIntegerDef    : IwbIntegerDef;
   begin
     Result := aElement.ValueDef;
-    if Supports(Result, IwbResolvableDef, lResolvable) and Supports(aElement, IwbDataContainer, lDataContainer) then
-      Result := lResolvable.ResolveDef(lDataContainer.DataBasePtr, lDataContainer.DataEndPtr, aElement);
+    if Supports(aElement, IwbDataContainer, lDataContainer) then
+      while Supports(Result, IwbResolvableDef, lResolvable) do
+        Result := lResolvable.ResolveDef(lDataContainer.DataBasePtr, lDataContainer.DataEndPtr, aElement);
+  end;
+
+  function FormIDDefOf(const aElement: IwbElement): IwbValueDef;
+  var
+    lIntegerDef    : IwbIntegerDef;
+  begin
+    Result := StoredDefOf(aElement);
     if not Supports(Result, IwbIntegerDef, lIntegerDef) then
       Exit(nil);
     var lFormater := lIntegerDef.Formater[aElement];
@@ -26383,7 +26390,7 @@ begin
   if Assigned(aSource) then begin
     var lFloatDef: IwbFloatDef;
     var lTarget, lSource: IwbDataContainer;
-    if Supports(aTarget.ResolvedValueDef, IwbFloatDef, lFloatDef) and lFloatDef.Equals(aSource.ResolvedValueDef) and
+    if Supports(StoredDefOf(aSource), IwbFloatDef, lFloatDef) and lFloatDef.Equals(StoredDefOf(aTarget)) and
        Supports(aTarget, IwbDataContainer, lTarget) and Supports(aSource, IwbDataContainer, lSource) and
        Assigned(lSource.DataBasePtr) and
        (lSource.DataSize = lFloatDef.Size[lSource.DataBasePtr, lSource.DataEndPtr, aSource])

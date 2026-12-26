@@ -15428,7 +15428,7 @@ begin
                   BasePtr := nil;
                   var lResolvedDef: IwbValueDef;
                   UnionDoInit(ResolvableDef, uContainer as IwbContainer, BasePtr, nil, lResolvedDef);
-                  lIsNewUnion := True;
+                  lIsNewUnion := uContainer.ElementCount > 0;
                 end;
               end;
               if (not aOnlySK or GetIsInSK(cntElements[j].SortOrder)) then begin
