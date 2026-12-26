@@ -189,7 +189,7 @@ xEdit is crucial to our shared modding community and your contribution - no matt
 * Copying data whose layout depends on another value keeps all of it: values that could not be copied, or that showed the same text already, were missing in the saved plugin, an array with a fixed number of entries of different sizes stopped with an assertion failure, and a decimal number could lose its last digits (contributed by robertgk2017)
 * "Copy as override into" and the other copies of a whole record carry over the values that only xEdit itself changes. They were left at their default without a message (contributed by robertgk2017)
 * The first edit in a record updates the values that depend on it, such as counters. They were only updated from the second edit on (contributed by robertgk2017)
-* BSArch and BSArchPro never compress Starfield's terrain files (.btd), which the game needs uncompressed. One that is compressed in a source archive is stored uncompressed when it is packed again (contributed by robertgk2017)
+* BSArch and BSArchPro do not compress Starfield's terrain files (.btd), which the game needs uncompressed, unless they are ticked for it in BSArchPro (contributed by robertgk2017)
 * Fallout 76: conditions added to a faction that has Entry Checks are saved before them, next to their count. They were saved after them (contributed by robertgk2017)
 * The list of what to collapse on the View tab of the Options has the right size when Windows display scaling is above 100% (contributed by wxMichael)
 * An object or crowd property with the value "Default" or "Min" is shown with that value instead of causing an error (contributed by robertgk2017)

@@ -596,6 +596,7 @@ type
 
     {---IwbContainerBase---}
     function TryGetUnionMember(out aMember: IwbContainerElementRef): Boolean; virtual;
+    function TryGetUnionList(out aList: IwbContainerElementRef): Boolean;
 
     {---IwbContainerElementRef---}
     function ElementAddRef: Integer; stdcall;
@@ -2003,6 +2004,9 @@ type
 
     procedure UpdateReflectionChunkCount;
 
+    function GetIsClearable: Boolean; override; final;
+    procedure Clear; override; final;
+
     {---IwbContainerBase---}
     function TryGetUnionMember(out aMember: IwbContainerElementRef): Boolean; override; final;
 
@@ -2211,7 +2215,17 @@ type
 
     function ChangeMember(aPrevious: Boolean): IwbElement;
 
+    function CanAssignInternal(aIndex: Integer; const aElement: IwbElement; aCheckDontShow: Boolean): Boolean; override; final;
+    function AssignInternal(aIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement; override; final;
+
+    {---IwbContainerElementRef---}
+    function CanAssignAligned(aIndex: Integer; aCheckDontShow: Boolean): Boolean; override; final;
+    function AssignAligned(aIndex, aMemoryIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement; override; final;
+
     {---IwbElement---}
+    function GetIsClearable: Boolean; override; final;
+    procedure Clear; override; final;
+
     function CanChangeMember: Boolean; override; final;
 
     function GetDisplayName(aUseSuffix: Boolean): string; override; final;
@@ -17545,6 +17559,11 @@ begin
   Result := False;
 end;
 
+function TwbContainer.TryGetUnionList(out aList: IwbContainerElementRef): Boolean;
+begin
+  Result := TryGetUnionMember(aList) and (aList.ElementType = etArray);
+end;
+
 function TwbContainer.UpdateMemoryOrder(out aMemoryOrderElements: TArray<Pointer>): Boolean;
 var
   i: Integer;
@@ -27192,7 +27211,10 @@ end;
 
 function TwbSubRecord.AssignAligned(aIndex, aMemoryIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement;
 begin
-  if GetAlignable then begin
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    Result := lList.AssignAligned(aIndex, aMemoryIndex, aElement, aOnlySK)
+  else if GetAlignable then begin
     Result := Assign(wbAssignAdd, aElement, aOnlySK);
     if Assigned(Result) then
       MoveElementTo(Result, aMemoryIndex);
@@ -27332,6 +27354,10 @@ begin
 
   SelfRef := IwbContainerElementRef(Self);
   DoInit(True);
+
+  var lList: IwbContainerElementRef;
+  if (aIndex <> wbAssignThis) and TryGetUnionList(lList) then
+    Exit(lList.Assign(aIndex, aElement, aOnlySK));
 
   if Assigned(aElement) and (IsReflection(srDef) or IsReflection(aElement.Def)) then begin
     if (aIndex <> wbAssignThis) or not TakesReflectionOf(aElement) or (Assigned(eContainer) and not IwbContainer(eContainer).IsElementEditable(Self)) then
@@ -27595,7 +27621,10 @@ end;
 
 function TwbSubRecord.CanAssignAligned(aIndex: Integer; aCheckDontShow: Boolean): Boolean;
 begin
-  if GetAlignable then
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    Result := lList.CanAssignAligned(aIndex, aCheckDontShow)
+  else if GetAlignable then
     Result := CanAssign(wbAssignAdd, nil, aCheckDontShow)
   else
     Result := inherited;
@@ -27632,6 +27661,10 @@ var
 
 begin
   Result := False;
+
+  var lList: IwbContainerElementRef;
+  if (aIndex <> wbAssignThis) and TryGetUnionList(lList) then
+    Exit(lList.CanAssign(aIndex, aElement, aCheckDontShow));
 
   if not wbIsInternalEdit then begin
     if not ContextObj.Settings.EditAllowed then
@@ -27856,22 +27889,33 @@ begin
     TwbMainRecord(IwbContainer(eContainer).ElementID).TakePlacedPosition(dcDataBasePtr, NativeUInt(dcDataEndPtr) - NativeUInt(dcDataBasePtr), aReplace);
 end;
 
+function TwbSubRecord.GetIsClearable: Boolean;
+begin
+  var lList: IwbContainerElementRef;
+  Result := TryGetUnionList(lList) and lList.IsClearable;
+end;
+
+procedure TwbSubRecord.Clear;
+begin
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    lList.Clear;
+end;
+
 function TwbSubRecord.TryGetUnionMember(
   out aMember: IwbContainerElementRef): Boolean;
 var
   lUnionDef: IwbUnionDef;
 begin
   Result := False;
+  if not Assigned(srDef) or not Supports(srDef.Value, IwbUnionDef, lUnionDef) then
+    Exit;
 
   var lSelfRef := Self as IwbContainerElementRef;
 
   DoInit(False);
 
-  if (Length(cntElements) <> 1) or
-     not Assigned(srDef) or
-     not Supports(srDef.Value, IwbUnionDef, lUnionDef) or
-     not Supports(cntElements[0], IwbContainerElementRef, aMember)
-  then
+  if (Length(cntElements) <> 1) or not Supports(cntElements[0], IwbContainerElementRef, aMember) then
     Exit;
 
   for var lIndex := 0 to Pred(lUnionDef.MemberCount) do
@@ -36217,8 +36261,11 @@ begin
 
   BasePtr := GetDataBasePtr;
 
-  if Assigned(BasePtr) then
-    Inc(PByte(BasePtr), GetDataPrefixSize);
+  if Assigned(BasePtr) and (GetDataPrefixSize > 0) then
+    if BasePtr = dcDataEndPtr then
+      BasePtr := nil
+    else
+      BasePtr := PByte(BasePtr) + Min(GetDataPrefixSize, NativeInt(NativeUInt(dcDataEndPtr) - NativeUInt(BasePtr)));
 
   StructDoInit(vbValueDef, Self, BasePtr, dcDataEndPtr);
 end;
@@ -36335,6 +36382,55 @@ begin
   end;
 
   ResolvableDef.AfterLoad(aContainer);
+end;
+
+function TwbUnion.CanAssignInternal(aIndex: Integer; const aElement: IwbElement; aCheckDontShow: Boolean): Boolean;
+begin
+  var lList: IwbContainerElementRef;
+  if (aIndex <> wbAssignThis) and TryGetUnionList(lList) then
+    Result := lList.CanAssign(aIndex, aElement, aCheckDontShow)
+  else
+    Result := inherited;
+end;
+
+function TwbUnion.AssignInternal(aIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement;
+begin
+  var lList: IwbContainerElementRef;
+  if (aIndex <> wbAssignThis) and TryGetUnionList(lList) then
+    Result := lList.Assign(aIndex, aElement, aOnlySK)
+  else
+    Result := inherited;
+end;
+
+function TwbUnion.CanAssignAligned(aIndex: Integer; aCheckDontShow: Boolean): Boolean;
+begin
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    Result := lList.CanAssignAligned(aIndex, aCheckDontShow)
+  else
+    Result := inherited;
+end;
+
+function TwbUnion.AssignAligned(aIndex, aMemoryIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement;
+begin
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    Result := lList.AssignAligned(aIndex, aMemoryIndex, aElement, aOnlySK)
+  else
+    Result := inherited;
+end;
+
+function TwbUnion.GetIsClearable: Boolean;
+begin
+  var lList: IwbContainerElementRef;
+  Result := TryGetUnionList(lList) and lList.IsClearable;
+end;
+
+procedure TwbUnion.Clear;
+begin
+  var lList: IwbContainerElementRef;
+  if TryGetUnionList(lList) then
+    lList.Clear;
 end;
 
 function TwbUnion.CanChangeMember: Boolean;
