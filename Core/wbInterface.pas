@@ -1292,7 +1292,7 @@ type
     procedure AddReferencedFromID(const aFormID: TwbFormID);
     procedure AddReferencedName(const aValue: string);
     function CanContainFormIDs: Boolean;
-    function ContainsReflection: Boolean;
+    function ContainsUnreadableReflection: Boolean;
     function ContainsUnmappedFormID: Boolean;
     function GetLinksTo: IwbElement;
     procedure SetLinksTo(const aElement: IwbElement);
@@ -3696,6 +3696,9 @@ type
 
     function SetSizeCallback(const aCallback: TwbStructSizeCallback): {Self}IwbStructDef;
     function SetStoredFormIDs(const aCallback: TwbStoredFormIDsCallback): {Self}IwbStructDef;
+
+    function CanReadStoredFormIDs(aBasePtr, aEndPtr: Pointer): Boolean;
+    function DataForTarget(const aSource: IwbDataContainer; const aTarget: IwbElement): TBytes;
   end;
 
   IwbStructCDef = interface(IwbStructDef)
@@ -11504,6 +11507,7 @@ type
     function CompareExchangeFormID(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; aOldFormID, aNewFormID: TwbFormID): Boolean; override; final;
     procedure FindUsedMasters(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; aMasters: PwbUsedMasters); override; final;
     function MastersUpdated(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; const aOld, aNew: TwbFileIDs; aOldCount, aNewCount: TwbSlotCounts): Boolean; override; final;
+    function ReportValueMasters(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; aMasters: TwbFilesSet): Boolean; override; final;
     function GetDefaultSize(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement): Integer; override;
     function ToString(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement): string; override; final;
     function ToSummary(aDepth: Integer; aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; var aLinksTo: IwbElement): string; override; final;
@@ -11529,6 +11533,9 @@ type
 
     function SetSizeCallback(const aCallback: TwbStructSizeCallback): {Self}IwbStructDef;
     function SetStoredFormIDs(const aCallback: TwbStoredFormIDsCallback): {Self}IwbStructDef;
+
+    function CanReadStoredFormIDs(aBasePtr, aEndPtr: Pointer): Boolean;
+    function DataForTarget(const aSource: IwbDataContainer; const aTarget: IwbElement): TBytes;
   end;
 
   TwbStructCDef = class(TwbStructDef, IwbStructCDef)
@@ -19766,26 +19773,59 @@ begin
   Result := not Assigned(stStoredFormIDs) or (aBasePtr = aEndPtr) or stStoredFormIDs(aBasePtr, aEndPtr, aOffsets);
 end;
 
+function TwbStructDef.CanReadStoredFormIDs(aBasePtr, aEndPtr: Pointer): Boolean;
+begin
+  var lOffsets: TArray<Integer>;
+  Result := StoredFormIDs(aBasePtr, aEndPtr, lOffsets);
+end;
+
+function TwbStructDef.DataForTarget(const aSource: IwbDataContainer; const aTarget: IwbElement): TBytes;
+begin
+  var lBasePtr := aSource.DataBasePtr;
+  var lEndPtr := aSource.DataEndPtr;
+  SetLength(Result, NativeUInt(lEndPtr) - NativeUInt(lBasePtr));
+  if Length(Result) < 1 then
+    Exit;
+  Move(lBasePtr^, Result[0], Length(Result));
+
+  var lOffsets: TArray<Integer>;
+  if not StoredFormIDs(lBasePtr, lEndPtr, lOffsets) then
+    raise Exception.Create('The FormIDs in ' + aSource.Name + ' could not be read');
+  for var lOffset in lOffsets do begin
+    var lFormID := TwbFormID.FromCardinal(PCardinal(@Result[lOffset])^);
+    if not (lFormID.IsHardcoded or lFormID.IsNone) then
+      lFormID := aSource._File.FileFormIDtoLoadOrderFormID(lFormID, aSource.MastersUpdated);
+    if not (lFormID.IsHardcoded or lFormID.IsNone) then
+      lFormID := aTarget._File.LoadOrderFormIDtoFileFormID(lFormID, aTarget.MastersUpdated);
+    PCardinal(@Result[lOffset])^ := lFormID.ToCardinal;
+  end;
+end;
+
+function TwbStructDef.ReportValueMasters(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement; aMasters: TwbFilesSet): Boolean;
+begin
+  Result := inherited ReportValueMasters(aBasePtr, aEndPtr, aElement, aMasters);
+  var lOffsets: TArray<Integer>;
+  if StoredFormIDs(aBasePtr, aEndPtr, lOffsets) then
+    for var lOffset in lOffsets do begin
+      var lFormID: Int64 := PCardinal(PByte(aBasePtr) + lOffset)^;
+      var lLinksTo := stFormID.LinksTo[lFormID, aElement];
+      if not Assigned(lLinksTo) then
+        stFormID.ReportUnresolvedMasters(lFormID, aElement, aMasters)
+      else begin
+        var lFile := lLinksTo.ReferenceFile;
+        if Assigned(lFile) then
+          aMasters.Add(lFile);
+      end;
+    end;
+end;
+
 procedure TwbStructDef.StoreFormIDs(const aElement: IwbElement; const aOffsets: TArray<Integer>; const aFormIDs: TArray<Int64>);
 begin
-  var lContainer := aElement as IwbContainerElementRef;
-  var lMemberOffset := 0;
-  for var lMemberIdx := 0 to Pred(lContainer.ElementCount) do begin
-    var lMember := lContainer.Elements[lMemberIdx];
-    var lMemberSize := lMember.DataSize;
-    var lMemberBasePtr: Pointer := nil;
-    var lMemberEndPtr: Pointer := nil;
-    for var lOffsetIdx := Low(aOffsets) to High(aOffsets) do
-      for var lByteIdx := 0 to Pred(SizeOf(Cardinal)) do begin
-        var lOffset := aOffsets[lOffsetIdx] + lByteIdx - lMemberOffset;
-        if (lOffset >= 0) and (lOffset < lMemberSize) then begin
-          if not Assigned(lMemberBasePtr) then
-            lMember.RequestStorageChange(lMemberBasePtr, lMemberEndPtr, lMemberSize);
-          PByte(lMemberBasePtr)[lOffset] := Byte(aFormIDs[lOffsetIdx] shr (8 * lByteIdx));
-        end;
-      end;
-    Inc(lMemberOffset, lMemberSize);
-  end;
+  var lBasePtr: Pointer := nil;
+  var lEndPtr: Pointer := nil;
+  aElement.RequestStorageChange(lBasePtr, lEndPtr, aElement.DataSize);
+  for var lOffsetIdx := Low(aOffsets) to High(aOffsets) do
+    PCardinal(PByte(lBasePtr) + aOffsets[lOffsetIdx])^ := Cardinal(aFormIDs[lOffsetIdx]);
 end;
 
 procedure TwbStructDef.BuildRef(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement);
@@ -19807,6 +19847,23 @@ begin
 end;
 
 function TwbStructDef.Check(aBasePtr, aEndPtr: Pointer; const aElement: IwbElement): string;
+
+  function IsShownAt(const aContainer: IwbElement; aPtr: Pointer): Boolean;
+  begin
+    Result := False;
+    var lContainer: IwbContainerElementRef;
+    if Supports(aContainer, IwbContainerElementRef, lContainer) then
+      for var lIndex := 0 to Pred(lContainer.ElementCount) do begin
+        var lData: IwbDataContainer;
+        if not Supports(lContainer.Elements[lIndex], IwbDataContainer, lData) or (NativeUInt(aPtr) < NativeUInt(lData.DataBasePtr)) or (NativeUInt(aPtr) >= NativeUInt(lData.DataEndPtr)) then
+          Continue;
+        if lData.ElementCount > 0 then
+          Exit(IsShownAt(lData, aPtr));
+        var lDef := lData.ResolvedValueDef;
+        Exit((lData.DataBasePtr = aPtr) and Assigned(lDef) and (dfCanContainFormID in lDef.DefFlags));
+      end;
+  end;
+
 begin
   Result := inherited Check(aBasePtr, aEndPtr, aElement);
   var lOffsets: TArray<Integer>;
@@ -19814,7 +19871,7 @@ begin
     Exit((Result + ' <Error: The FormIDs in this data could not be read>').Trim);
   for var lOffset in lOffsets do begin
     var lError := stFormID.Check(PCardinal(PByte(aBasePtr) + lOffset)^, aElement);
-    if (lError <> '') and (Pos(lError, Result) < 1) then
+    if (lError <> '') and (Pos(lError, Result) < 1) and not IsShownAt(aElement, PByte(aBasePtr) + lOffset) then
       Result := (Result + ' ' + lError).Trim;
   end;
 end;

@@ -441,7 +441,7 @@ type
     procedure Clear; virtual;
     procedure BeforeActualRemove; virtual;
     function CanContainFormIDs: Boolean; virtual;
-    function ContainsReflection: Boolean; virtual;
+    function ContainsUnreadableReflection: Boolean; virtual;
     function ContainsUnmappedFormID: Boolean; virtual;
     function AddIfMissing(const aElement: IwbElement; aFlags: TwbCopyFlags; const aRules: TwbCopyRules): IwbElement;
     function AddIfMissingInternal(const aElement: IwbElement; aFlags: TwbCopyFlags; const aRules: TwbCopyRules): IwbElement; virtual;
@@ -591,7 +591,7 @@ type
     function _Release: Integer; override; stdcall; final;
     function RefReleaseTouched: Integer;
 
-    function ContainsReflection: Boolean; override; final;
+    function ContainsUnreadableReflection: Boolean; override;
     function ContainsUnmappedFormID: Boolean; override; final;
 
     {---IwbContainerBase---}
@@ -1888,6 +1888,8 @@ type
     srsIsArray,
     srsIsFlags,
     srsIsUnion,
+    srsLayoutChecked,
+    srsLayoutCovers,
     srsSorted,
     srsSortInvalid
   );
@@ -1917,6 +1919,11 @@ type
     procedure DoInit(aNeedSorted: Boolean); override; final;
     procedure DoAfterInit; override; final;
     procedure TakePositionBaseline(aReplace: Boolean);
+    function IsReflection(const aDef: IwbNamedDef): Boolean;
+    function TakesReflectionOf(const aElement: IwbElement): Boolean;
+    function FormIDsAreInData: Boolean;
+    function LayoutCoversData: Boolean;
+    procedure ReplaceData(const aData: TBytes);
     procedure Init; override; final;
     procedure Reset; override; final;
 
@@ -1955,6 +1962,9 @@ type
     procedure InformStorage(var aBasePtr: Pointer; aEndPtr: Pointer); override; final;
     function IsElementRemovable(const aElement: IwbElement): Boolean; override; final;
     procedure SetModified(aValue: Boolean); override; final;
+    function IsElementEditable(const aElement: IwbElement): Boolean; override; final;
+    procedure ReportRequiredMasters(aMasters: TwbFilesSet; aAsNew: Boolean; Recursive: Boolean = True; Initial: Boolean = false); override; final;
+    function ContainsUnreadableReflection: Boolean; override; final;
     function CanContainFormIDs: Boolean; override; final;
     function CanElementReset: Boolean; override; final;
     function InternalGetLinksTo: IwbElement; override; final;
@@ -4998,8 +5008,8 @@ begin
   if flContextObj.GameDefObj.IsStarfield then begin
     if aRecord.LoadOrderFormID.ToCardinal = $25 then
       Exit(True);
-    if aRecord.ContainsReflection then begin
-      aReason := 'Source contains Reflection and can not be copied';
+    if aRecord.ContainsUnreadableReflection then begin
+      aReason := 'Source contains unreadable Reflection and can not be copied';
       Exit(True);
     end;
   end;
@@ -15736,7 +15746,7 @@ begin
   end;
 end;
 
-function TwbContainer.ContainsReflection: Boolean;
+function TwbContainer.ContainsUnreadableReflection: Boolean;
 begin
   Result := False;
 
@@ -15746,11 +15756,8 @@ begin
 
   var SelfRef := IwbContainerElementRef(Self);
 
-  if GetElementCount < 1 then
-    Exit(inherited ContainsReflection);
-
   for var lElementIdx := 0 to Pred(GetElementCount) do begin
-    Result := cntElements[lElementIdx].ContainsReflection;
+    Result := cntElements[lElementIdx].ContainsUnreadableReflection;
     if Result then
       Exit;
   end;
@@ -17983,8 +17990,8 @@ begin
     end;
 
     if not Assigned(Result) then begin
-      if aElement.ContainsReflection then
-        raise Exception.Create(aElement.Name + ' contains Reflection and can not be assigned');
+      if aElement.ContainsUnreadableReflection then
+        raise Exception.Create(aElement.Name + ' contains unreadable Reflection and can not be assigned');
       if dfLandTextureIndices in aElement.Def.DefFlags then begin
         var lRefusal := (GetFile as TObject as TwbFile).LandTexturesRefusal(aElement);
         if lRefusal <> '' then
@@ -27193,6 +27200,87 @@ begin
     Result := inherited;
 end;
 
+threadvar
+  _AssignDepth : Integer;
+
+function TwbSubRecord.IsReflection(const aDef: IwbNamedDef): Boolean;
+begin
+  Result := Assigned(aDef) and (dfIsReflection in aDef.DefFlags);
+end;
+
+function TwbSubRecord.ContainsUnreadableReflection: Boolean;
+begin
+  if not IsReflection(srDef) then
+    Exit(inherited ContainsUnreadableReflection);
+
+  var lStructDef: IwbStructDef;
+  Result := not (Supports(srDef.Value, IwbStructDef, lStructDef) and lStructDef.CanReadStoredFormIDs(GetDataBasePtr, GetDataEndPtr));
+end;
+
+function TwbSubRecord.FormIDsAreInData: Boolean;
+begin
+  Result := IsReflection(srDef) and (not (esModified in eStates) or not ContainsUnreadableReflection);
+end;
+
+procedure TwbSubRecord.ReportRequiredMasters(aMasters: TwbFilesSet; aAsNew: Boolean; Recursive: Boolean = True; Initial: Boolean = false);
+begin
+  if FormIDsAreInData then
+    inherited ReportRequiredMasters(aMasters, aAsNew, False, False)
+  else
+    inherited;
+end;
+
+function TwbSubRecord.TakesReflectionOf(const aElement: IwbElement): Boolean;
+begin
+  Result := IsReflection(srDef) and srDef.Equals(aElement.Def);
+end;
+
+function TwbSubRecord.LayoutCoversData: Boolean;
+
+  function Covered(const aElement: IwbElement): Int64;
+  begin
+    var lContainer: IwbContainerElementRef;
+    if (aElement.ElementType = etValue) or not Supports(aElement, IwbContainerElementRef, lContainer) or (lContainer.ElementCount < 1) then
+      Exit(aElement.DataSize);
+    Result := (aElement as TObject as TwbDataContainer).GetDataPrefixSize;
+    for var lIndex := 0 to Pred(lContainer.ElementCount) do
+      Inc(Result, Covered(lContainer.Elements[lIndex]));
+  end;
+
+begin
+  if srsLayoutChecked in srStates then
+    Exit(srsLayoutCovers in srStates);
+  if (_AssignDepth > 0) or (dcfStorageInvalid in dcFlags) then
+    Exit(True);
+
+  Result := Covered(Self) = GetDataSize;
+  Include(srStates, srsLayoutChecked);
+  if Result then
+    Include(srStates, srsLayoutCovers);
+end;
+
+function TwbSubRecord.IsElementEditable(const aElement: IwbElement): Boolean;
+begin
+  Result := inherited IsElementEditable(aElement) and (not IsReflection(srDef) or LayoutCoversData);
+end;
+
+procedure TwbSubRecord.ReplaceData(const aData: TBytes);
+begin
+  SetModified(True);
+  InvalidateStorage;
+  ReleaseElements;
+  dcDataStorage := aData;
+  dcDataBasePtr := @EmptyPtr;
+  dcDataEndPtr := @EmptyPtr;
+  if Length(aData) > 0 then begin
+    dcDataBasePtr := @dcDataStorage[0];
+    dcDataEndPtr := PByte(dcDataBasePtr) + Length(aData);
+  end;
+  Exclude(dcFlags, dcfStorageInvalid);
+  DoReset(True);
+  NotifyChanged(eContainer);
+end;
+
 function TwbSubRecord.AssignInternal(aIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement;
 var
   Element       : IwbElement;
@@ -27234,46 +27322,6 @@ var
       aElement.NativeValue := 0;
   end;
 
-  function StoredOrder(const aContainer: IwbContainer): TDynElements;
-  begin
-    var lContainer := aContainer as TObject as TwbContainer;
-    lContainer.DoInit(True);
-
-    var lStored: TArray<Pointer>;
-    var lIsSorted := lContainer.UpdateMemoryOrder(lStored);
-
-    SetLength(Result, aContainer.ElementCount);
-    for var lIndex := Low(Result) to High(Result) do
-      if lIsSorted then
-        Result[lIndex] := IwbElementInternal(lStored[lIndex]).ElementObj
-      else
-        Result[lIndex] := aContainer.Elements[lIndex];
-  end;
-
-  procedure RemapFormIDs(const aTarget, aSource: IwbElement);
-  var
-    lTarget, lSource: IwbContainer;
-  begin
-    if not aSource.CanContainFormIDs then
-      Exit;
-
-    if Supports(aTarget, IwbContainer, lTarget) and (lTarget.ElementCount > 0) then
-    begin
-      lSource := aSource as IwbContainer;
-      Assert(lTarget.ElementCount = lSource.ElementCount);
-
-      var lTargets := StoredOrder(lTarget);
-      var lSources := StoredOrder(lSource);
-      for var lIndex := Low(lTargets) to High(lTargets) do
-        RemapFormIDs(lTargets[lIndex], lSources[lIndex]);
-
-      Exit;
-    end;
-
-    ClearFormIDs(aTarget);
-    aTarget.Assign(wbAssignThis, aSource, False);
-  end;
-
 begin
   Result := nil;
 
@@ -27285,41 +27333,15 @@ begin
   SelfRef := IwbContainerElementRef(Self);
   DoInit(True);
 
-  if (aIndex = wbAssignThis) and
-     not aOnlySK and
-     Assigned(aElement) and
-     Assigned(srDef) and
-     (dfIsReflection in srDef.DefFlags) and
-     srDef.Equals(aElement.Def) then
-  begin
-    var lSource: IwbDataContainer;
-    if Supports(aElement, IwbDataContainer, lSource) and ContextObj.BeginInternalEdit(True) then try
-      if aElement.Modified then
-        (aElement as IwbElementInternal).PrepareSave;
-
-      SetModified(True);
-      InvalidateStorage;
-      ReleaseElements;
-      dcDataStorage := nil;
-      dcDataBasePtr := @EmptyPtr;
-      dcDataEndPtr := @EmptyPtr;
-      Exclude(dcFlags, dcfStorageInvalid);
-
-      var lSize := lSource.DataSize;
-
-      RequestStorageChange(p, q, lSize);
-      Move(lSource.DataBasePtr^, dcDataBasePtr^, lSize);
-      DoReset(True);
-
-      if CanContainFormIDs and not SameFileFormIDs(aElement) then
-        RemapFormIDs(Self as IwbElement, aElement);
-
-      NotifyChanged(eContainer);
-
-      Exit(Self);
-    finally
-      wbEndInternalEdit;
-    end;
+  if Assigned(aElement) and (IsReflection(srDef) or IsReflection(aElement.Def)) then begin
+    if (aIndex <> wbAssignThis) or not TakesReflectionOf(aElement) or (Assigned(eContainer) and not IwbContainer(eContainer).IsElementEditable(Self)) then
+      Exit;
+    if aOnlySK then
+      Exit;
+    if aElement.Modified then
+      (aElement as IwbElementInternal).PrepareSave;
+    ReplaceData((srDef.Value as IwbStructDef).DataForTarget(aElement as IwbDataContainer, Self));
+    Exit(Self);
   end;
 
   var lVtexRecord := GetContainingMainRecord;
@@ -27567,7 +27589,8 @@ begin
       srValueDef.BuildRef(GetDataBasePtr, dcDataEndPtr, Self);
   end;
 
-  inherited;
+  if not FormIDsAreInData then
+    inherited;
 end;
 
 function TwbSubRecord.CanAssignAligned(aIndex: Integer; aCheckDontShow: Boolean): Boolean;
@@ -27587,6 +27610,9 @@ var
     Result := False;
     if not Assigned(aElement) then
       Exit;
+
+    if IsReflection(srDef) or IsReflection(aElement.Def) then
+      Exit((aIndex = wbAssignThis) and TakesReflectionOf(aElement));
 
     var lDef: IwbDef := aElement.ValueDef;
     if not Assigned(lDef) then
@@ -27744,13 +27770,19 @@ begin
 
   BeginUpdate;
   try
-    Result := inherited CompareExchangeFormID(aOldFormID, aNewFormID);
+    if not FormIDsAreInData then
+      Result := inherited CompareExchangeFormID(aOldFormID, aNewFormID);
 
     OldValue := GetNativeValue;
     ResolvedDef := Resolve(srValueDef, GetDataBasePtr, dcDataEndPtr, Self);
     if Assigned(ResolvedDef) then
       if ResolvedDef.CompareExchangeFormID(GetDataBasePtr, dcDataEndPtr, Self, aOldFormID, aNewFormID) then begin
         SetModified(True);
+        if IsReflection(srDef) then begin
+          GetDataBasePtr;
+          DoReset(True);
+          DoInit(False);
+        end;
         Result := True;
         NewValue := GetNativeValue;
         var lDef := GetDef;
@@ -27879,7 +27911,8 @@ begin
 
   DoInit(False);
 
-  inherited FindUsedMasters(aMasters);
+  if not FormIDsAreInData then
+    inherited FindUsedMasters(aMasters);
 
   ResolvedDef := Resolve(srValueDef, GetDataBasePtr, dcDataEndPtr, Self);
   if Assigned(ResolvedDef) then
@@ -28498,7 +28531,8 @@ begin
   try
     DoInit(False);
 
-    Result := inherited MastersUpdated(aOld, aNew, aOldCount, aNewCount);
+    if not FormIDsAreInData then
+      Result := inherited MastersUpdated(aOld, aNew, aOldCount, aNewCount);
 
     ResolvedDef := Resolve(srValueDef, GetDataBasePtr, dcDataEndPtr, Self);
     if Assigned(ResolvedDef) then
@@ -28506,6 +28540,11 @@ begin
         Result := True;
         SetMastersUpdated(True);
         SetModified(True);
+        if IsReflection(srDef) then begin
+          GetDataBasePtr;
+          DoReset(True);
+          DoInit(False);
+        end;
       end;
   finally
     EndUpdate;
@@ -28654,7 +28693,7 @@ procedure TwbSubRecord.Reset;
 begin
   ReleaseElements;
   srValueDef := nil;
-  srStates := srStates - [srsIsArray, srsIsFlags, srsSorted, srsSortInvalid];
+  srStates := srStates - [srsIsArray, srsIsFlags, srsSorted, srsSortInvalid, srsLayoutChecked, srsLayoutCovers];
   inherited;
 end;
 
@@ -31552,9 +31591,6 @@ Skip:
   Include(eStates, esConstructionComplete);
 end;
 
-threadvar
-  _AssignDepth : Integer;
-
 function TwbElement.AssignRefusal(aIndex: Integer; const aSource: IwbElement): string;
 var
   lSources   : IwbMultipleElements;
@@ -31616,9 +31652,9 @@ begin
   Inc(_AssignDepth);
   try
     try
-      if Assigned(aElement) and aElement.ContainsReflection then
+      if Assigned(aElement) and aElement.ContainsUnreadableReflection then
         if not Supports(aElement, IwbMainRecord) or Supports(Self, IwbMainRecord) then
-          raise Exception.Create(aElement.Name + ' contains Reflection and can not be assigned');
+          raise Exception.Create(aElement.Name + ' contains unreadable Reflection and can not be assigned');
 
       if Assigned(aElement) and (wbCopyIsRunning < 1) and (_AssignDepth = 1) and not aOnlySK then begin
         var lRefusal := AssignRefusal(aIndex, aElement);
@@ -31757,7 +31793,7 @@ begin
   Result := False;
   try
   {$ENDIF}
-    if Assigned(aElement) and aElement.ContainsReflection then
+    if Assigned(aElement) and aElement.ContainsUnreadableReflection then
       if not Supports(aElement, IwbMainRecord) or Supports(Self, IwbMainRecord) then
         Exit(False);
 
@@ -31865,19 +31901,10 @@ begin
   Result := False;
 end;
 
-function TwbElement.ContainsReflection: Boolean;
+function TwbElement.ContainsUnreadableReflection: Boolean;
 begin
-  Result := False;
-
   var lDef := GetDef;
-  if not Assigned(lDef) or not (dfCanContainReflection in lDef.DefFlags) then
-    Exit;
-
-  var lValueDef := GetValueDef;
-  if not Assigned(lValueDef) or not (dfCanContainReflection in lValueDef.DefFlags) then
-    Exit;
-
-  Result := True;
+  Result := Assigned(lDef) and (dfIsReflection in lDef.DefFlags);
 end;
 
 function TwbElement.ContainsUnmappedFormID: Boolean;
@@ -33542,8 +33569,8 @@ begin
     end;
   end;
 
-  if aElement.ContainsReflection then
-    raise Exception.Create(aElement.Name + ' contains Reflection and can not be assigned');
+  if aElement.ContainsUnreadableReflection then
+    raise Exception.Create(aElement.Name + ' contains unreadable Reflection and can not be assigned');
 
   var lPlaceholder: IwbElement := nil;
   if (csAsCreatedEmpty in cntStates) then begin
@@ -34354,8 +34381,8 @@ begin
 
   var lHeld := GetElementBySortOrder(aElement.SortOrder + GetAdditionalElementCount);
   var lReplace := lIsAlternative and Assigned(lHeld) and not lHeld.Def.Equals(aElement.Def);
-  if (lReplace or not Assigned(lHeld)) and aElement.ContainsReflection then
-    raise Exception.Create(aElement.Name + ' contains Reflection and can not be assigned');
+  if (lReplace or not Assigned(lHeld)) and aElement.ContainsUnreadableReflection then
+    raise Exception.Create(aElement.Name + ' contains unreadable Reflection and can not be assigned');
 
   if lReplace then begin
     case aElement.Def.DefType of
@@ -38861,13 +38888,13 @@ end;
 
 function TwbDataContainer.ReportValueMasters(const aValueDef: IwbValueDef; aMasters: TwbFilesSet): Boolean;
 begin
-  Result := Assigned(aValueDef) and aValueDef.ReportValueMasters(dcDataBasePtr, dcDataEndPtr, Self, aMasters);
+  Result := Assigned(aValueDef) and aValueDef.ReportValueMasters(GetDataBasePtr, GetDataEndPtr, Self, aMasters);
 end;
 
 procedure TwbDataContainer.ReportUnresolvedValueMasters(const aValueDef: IwbValueDef; aMasters: TwbFilesSet);
 begin
   if Assigned(aValueDef) then
-    aValueDef.ReportUnresolvedMasters(dcDataBasePtr, dcDataEndPtr, Self, aMasters);
+    aValueDef.ReportUnresolvedMasters(GetDataBasePtr, GetDataEndPtr, Self, aMasters);
 end;
 
 function TwbDataContainer.GetDataPrefixSize: Integer;
