@@ -15362,6 +15362,7 @@ begin
                 j := i;
 
               // if we have a union, we cannot progress until the union has been resolved and its cntElements is populated
+              var lIsNewUnion := False;
               sElement := Container.Elements[i];
               if (sElement.ElementType = etUnion) and
                  Supports(cntElements[j], IwbContainerElementRef, uContainer) and
@@ -15373,12 +15374,15 @@ begin
                   BasePtr := nil;
                   var lResolvedDef: IwbValueDef;
                   UnionDoInit(ResolvableDef, uContainer as IwbContainer, BasePtr, nil, lResolvedDef);
+                  lIsNewUnion := True;
                 end;
               end;
               if (not aOnlySK or GetIsInSK(cntElements[j].SortOrder)) then begin
-                if cntElements[j].CanAssign(wbAssignThis, sElement, False) then
-                  cntElements[j].Assign(wbAssignThis, sElement, aOnlySK)
-                else if Supports(sElement.ValueDef, IwbEmptyDef) then begin
+                if cntElements[j].CanAssign(wbAssignThis, sElement, False) then begin
+                  if lIsNewUnion then
+                    uContainer.SetToDefault;
+                  cntElements[j].Assign(wbAssignThis, sElement, aOnlySK);
+                end else if Supports(sElement.ValueDef, IwbEmptyDef) then begin
                   // this might be a case the source begin a struct
                   // with "OptionalFromElement" empty elements at the end
                   If Supports(Container.ResolvedValueDef, IwbStructDef, StructDef) then
@@ -35128,8 +35132,7 @@ begin
 
     Container := aElement as IwbContainer;
 
-    if ArrayDef.IsVariableSize then begin
-      Assert(ArrayDef.ElementCount <= 0);
+    if ArrayDef.IsVariableSize and (ArrayDef.ElementCount <= 0) then begin
       SetModified(True);
       InvalidateStorage;
       ReleaseElements;
@@ -35825,8 +35828,10 @@ begin
       var lFile := GetFile;
       if not Assigned(lFile) or lFile.IsElementEditable(Self) then
         SetToDefault;
-    end else
-      Reset;
+    end else begin
+      DoReset(True);
+      DoInit(True);
+    end;
   end;
 end;
 
@@ -36185,8 +36190,10 @@ begin
       var lFile := GetFile;
       if not Assigned(lFile) or lFile.IsElementEditable(Self) then
         SetToDefault;
-    end else
-      Reset;
+    end else begin
+      DoReset(True);
+      DoInit(True);
+    end;
   end;
 end;
 
