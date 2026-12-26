@@ -20,6 +20,12 @@ xEdit is crucial to our shared modding community and your contribution - no matt
 * Reading the text of localized plugins takes less time: a string is found in its strings file directly by its ID, where the file was searched from its start for each one.
 * A localized plugin whose strings files do not exist in the chosen language slows xEdit down much less: the archives are searched for them once, not again for every text.
 * In scripts, reading several fields of a record is faster: the record handed to Process, or to a filter script's Filter, is decoded once per call instead of again by every function that reads it.
+* Starfield: Reflection data can be edited. Effect sequences, weather settings, image spaces and their modifiers, clouds, fog, volumetric lighting, atmospheres, sun presets, curves, layered material swaps and the other records with such data, their components, and the splines of navmeshes show each value with its name from the Creation Kit, with pick lists. The strings, types, classes, counts and sizes in the data follow the values by themselves and can not be edited (contributed by robertgk2017)
+* Starfield: a record that holds Reflection data can be copied, as an override, as a new record or into another record. Only data with a class xEdit does not know is still refused (contributed by robertgk2017)
+* Starfield: Reflection data keeps to the rules of the Creation Kit. Numbers stay in its ranges, lists offer only what may stand in them, new records start with its default values, and Check for Errors reports what its record windows report, such as an effect sequence without a duration or two events that overlap (contributed by robertgk2017)
+* Starfield: setting, changing or clearing the Reflection Parent of an atmosphere, image space, sun preset or weather settings record switches it between REFL and RDIF and keeps its values, as the Creation Kit does. RDIF holds only the fields that differ from the parent (contributed by robertgk2017)
+* The View tab shows the structure or list of a union in the row of the union, not in an extra row below it (contributed by robertgk2017)
+* The View tab lines up structures with different fields by the names of the fields. They went by position, so a value could stand in the row of another field (contributed by robertgk2017)
 
 ## Bugfixes
 * Localized plugins (Skyrim, Fallout 4, Fallout 76 and Starfield): copying a record into one before any of its own texts had been shown or read no longer empties its strings files of the current language: they were replaced by new ones holding only the copied texts.
@@ -150,6 +156,11 @@ xEdit is crucial to our shared modding community and your contribution - no matt
 * Starfield: the FormIDs inside Reflection data (layered material swaps, effect sequences, weather settings, the references of navmesh splines and more) are known to xEdit. They follow when masters are added, sorted or cleaned and when a FormID is changed, a master only they need stays, they are listed under Referenced By, and Check for Errors looks at them. Before, a plugin made in the Creation Kit could come out of these operations with such FormIDs naming the wrong record.
 * With "Backup plugins" switched off, a save that can not take the plugin's place (for example because another program holds the new file open) no longer leaves the Data folder without the plugin. The old file is moved aside first, put back if the save fails, and deleted once the new one is in place.
 * The View tab: a closed row no longer says one of its members twice, such as the model of a destruction stage. A closed list whose only entry has no text gives the number of its entries, where it said nothing. Ctrl+click on a closed list no longer leads to the record of an entry whose text was too long to show. One of a name like Blur Radius is no longer called a "blur radiu".
+* Starfield: Check for Errors no longer reports old navmeshes in Starfield.esm, whose vertices have 12 bytes (contributed by robertgk2017)
+* Starfield: Check for Errors no longer reports NPCs that take their traits from a template, location aliases that are filled from the planet or system of another alias or by a planet content request, and the unused alias of FX actions in scenes. The alias of Create Matching Ref is read with its right size (contributed by robertgk2017)
+* Copying data whose layout depends on another value keeps all of it: values that could not be copied, or that showed the same text already, were missing in the saved plugin, an array with a fixed number of entries of different sizes stopped with an assertion failure, and a decimal number could lose its last digits (contributed by robertgk2017)
+* "Copy as override into" and the other copies of a whole record carry over the values that only xEdit itself changes. They were left at their default without a message (contributed by robertgk2017)
+
 
 # What's New in xEdit 4.1.5t?
 
