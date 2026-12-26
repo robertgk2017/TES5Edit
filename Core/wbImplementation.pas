@@ -15182,7 +15182,7 @@ var
   Def      : IwbNamedDef;
   ValueDef : IwbValueDef;
 begin
-  if not wbIsInternalEdit then begin
+  if not (wbIsInternalEdit or wbIsWholeAssign) then begin
     Def := GetDef;
     if Assigned(Def) and (dfInternalEditOnly in Def.DefFlags) then
         Exit(False);
@@ -15319,7 +15319,7 @@ begin
       raise Exception.Create(GetName + ' can not be assigned.');
 
     Def := GetDef;
-    if Assigned(Def) and (dfInternalEditOnly in Def.DefFlags) then
+    if Assigned(Def) and (dfInternalEditOnly in Def.DefFlags) and not wbIsWholeAssign then
       Exit;
   end;
 
@@ -15493,7 +15493,7 @@ begin
       Exit;
 
     Def := GetDef;
-    if Assigned(Def) and (dfInternalEditOnly in Def.DefFlags) then
+    if Assigned(Def) and (dfInternalEditOnly in Def.DefFlags) and not wbIsWholeAssign then
       Exit;
   end;
 
@@ -18132,6 +18132,7 @@ begin
         end;
 
         Include(mrStates, mrsAssigningWhole);
+        wbBeginWholeAssign;
         try
           if Assigned(aElement) then begin
             for i := 0 to Pred(Container.ElementCount) do begin
@@ -18163,6 +18164,7 @@ begin
           if lHeldIndex >= 0 then
             TakeIndexInFile(lHeldIndex);
         finally
+          wbEndWholeAssign;
           Exclude(mrStates, mrsAssigningWhole);
         end;
 
@@ -27967,7 +27969,7 @@ begin
   if not Assigned(srDef) then
     Exit;
 
-  if dfInternalEditOnly in srDef.DefFlags then
+  if (dfInternalEditOnly in srDef.DefFlags) and not wbIsWholeAssign then
     Exit;
 
   if Assigned(eContainer) and not IwbContainer(eContainer).IsElementEditable(SelfRef) then
@@ -31416,7 +31418,7 @@ begin
     raise Exception.Create(GetName + ' can not be assigned');
 
   if not wbIsInternalEdit then
-    if dfInternalEditOnly in TargetValueDef.DefFlags then
+    if (dfInternalEditOnly in TargetValueDef.DefFlags) and not wbIsWholeAssign then
       raise Exception.Create(GetName + ' can not be assigned');
 
   Result := TargetValueDef.Assign(Self, aIndex, aElement, aOnlySK);;
@@ -31543,7 +31545,7 @@ begin
   end;
 
   if not wbIsInternalEdit then
-    if dfInternalEditOnly in TargetDef.DefFlags then
+    if (dfInternalEditOnly in TargetDef.DefFlags) and not wbIsWholeAssign then
       Exit;
 
   SourceDef := aElement.GetValueDef;
@@ -35232,7 +35234,7 @@ begin
   if not wbIsInternalEdit then begin
     if not ContextObj.Settings.EditAllowed then
       Exit;
-    if Assigned(vbValueDef) and (dfInternalEditOnly in vbValueDef.DefFlags) then
+    if Assigned(vbValueDef) and (dfInternalEditOnly in vbValueDef.DefFlags) and not wbIsWholeAssign then
       Exit;
   end;
 
