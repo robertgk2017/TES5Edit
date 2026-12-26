@@ -711,6 +711,7 @@ type
     function ElementAt(aIndex: Integer): IwbElement;
     function ReleaseElements: TDynElementInternals;
     procedure ElementChanged(const aElement: IwbElement; aContainer: Pointer); virtual;
+    procedure InitLinkedArray; virtual;
     procedure ElementAssigned(const aElement, aSource: IwbElement); virtual;
     procedure NotifyChanged(aContainer: Pointer); override; final;
     procedure NotifyChangedInternal(aContainer: Pointer); override;
@@ -2083,6 +2084,7 @@ type
     function AtMaxCount: Boolean;
     procedure RefuseEntryAtMaxCount;
     function LinkedArray: TwbArray;
+    procedure InitLinkedArray; override; final;
     procedure FillLinkedArray(aCount: Integer);
     procedure RecheckLinkedEntry(const aLinkedEntry: IwbElement);
     procedure TakeOrder(const aOldOrder: TArray<Integer>);
@@ -2116,6 +2118,7 @@ type
 
     function GetDataPrefixSize: Integer; override; final;
     procedure CheckCount;
+    procedure StoreCount;
     procedure NotifyChangedInternal(aContainer: Pointer); override; final;
 
     function CanMoveElement: Boolean; override; final;
@@ -15208,6 +15211,8 @@ end;
 
 procedure TwbContainer.InsertElement(aPosition: Integer; const aElement: IwbElement);
 begin
+  InitLinkedArray;
+
   if not Assigned(aElement) then
     Exit;
   DoInit(False);
@@ -15960,6 +15965,11 @@ begin
   Result := inherited _AddRef;
 end;
 {$D+}
+
+procedure TwbContainer.InitLinkedArray;
+begin
+  { can be overriden }
+end;
 
 procedure TwbContainer.ElementAssigned(const aElement, aSource: IwbElement);
 begin
@@ -17117,6 +17127,7 @@ var
 begin
   SelfRef := IwbContainerElementRef(Self);
   DoInit(False);
+  InitLinkedArray;
 
   Result := nil;
 
@@ -35431,6 +35442,7 @@ begin
 
   SelfRef := IwbContainerElementRef(Self);
   DoInit(False); //function will only either replace all elements or add new elements, sort order is irrelevant
+  InitLinkedArray;
 
   ArrayDef := vbValueDef as IwbArrayDef;
 
@@ -35613,8 +35625,11 @@ var
   UpdateCount : Integer;
   ArrayDef    : IwbArrayDef;
 begin
-  if eUpdateCount > 0 then
+  if eUpdateCount > 0 then begin
+    if esEndingUpdate in eStates then
+      StoreCount;
     Exit; {will be checked in NotifyChangedInternal}
+  end;
 
   if GetDataPrefixSize = 0 then
     Exit;
@@ -35636,6 +35651,19 @@ begin
       for i := 1 to UpdateCount do BeginUpdate; // Restore optimisation
     end;
   end;
+end;
+
+procedure TwbArray.StoreCount;
+begin
+  var lArrayDef := vbValueDef as IwbArrayDef;
+  if (lArrayDef.ElementCount <> -1) and (lArrayDef.ElementCount <> -2) and (lArrayDef.ElementCount <> -4) then
+    Exit;
+
+  if (Length(dcDataStorage) < 1) or (dcDataBasePtr <> @dcDataStorage[0]) then begin
+    InvalidateStorage;
+    UpdateStorageFromElements;
+  end;
+  lArrayDef.SetPrefixCount(dcDataBasePtr, Length(cntElements));
 end;
 
 procedure TwbArray.CheckTerminator;
@@ -35841,6 +35869,13 @@ begin
 
   if Result and (dfRemoveLastOnly in vbValueDef.DefFlags) then
     Result := cntElements[High(cntElements)].Equals(aElement);
+end;
+
+procedure TwbArray.InitLinkedArray;
+begin
+  var lLinkedArray := LinkedArray;
+  if Assigned(lLinkedArray) then
+    lLinkedArray.DoInit(False);
 end;
 
 function TwbArray.LinkedArray: TwbArray;
